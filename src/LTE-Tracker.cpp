@@ -978,10 +978,230 @@ int config_bladerf(
   double fc_programmed;
   rtlsdr_device *fake_rtlsdr_dev = NULL;
   hackrf_device *fake_hackrf_dev = NULL;
-  capture_data(fc, 1, false, " ", false, " ", " ",fake_rtlsdr_dev,fake_hackrf_dev,dev,dev_type_t::BLADERF, capbuf, fc_programmed, fs_programmed,0);
+  void *fake_limesdr_dev = NULL;
+  void *fake_plutosdr_dev = NULL;
+  capture_data(fc, 1, false, " ", false, " ", " ",fake_rtlsdr_dev,fake_hackrf_dev,dev,fake_limesdr_dev,fake_plutosdr_dev,dev_type_t::BLADERF, capbuf, fc_programmed, fs_programmed,0);
 
   printf("config_bladerf: set bladeRF to %fMHz %fMsps BW %fMHz %s VGA_GAIN %ddB (%d+%d).\n", (float)actual_frequency/1000000.0f, (float)actual_sample_rate/1000000.0f, (float)actual_bw/1000000.0f, lna_gain_str, actual_total_vga_gain, actual_vga1_gain, actual_vga2_gain);
   return(status);
+}
+#endif
+
+#ifdef HAVE_LIMESDR
+int config_limesdr(
+  const bool & sampling_carrier_twist,
+  const double & correction,
+  const int32 & device_index_cmdline,
+  const double & fc,
+  void * & dev,
+  double & fs_programmed,
+  const int16 & gain
+) {
+  lms_device_t * lms_dev = NULL;
+
+  int n_devices = LMS_GetDeviceList(NULL);
+  if (n_devices < 1) {
+    printf("config_limesdr: No LimeSDR devices found.\n");
+    return(-1);
+  }
+
+  lms_info_str_t list[8];
+  if (LMS_GetDeviceList(list) < 0) {
+    printf("config_limesdr LMS_GetDeviceList: Failed to get device list\n");
+    return(-1);
+  }
+
+  printf("config_limesdr: %d LimeSDR device(s) found! The 1st one will be used:\n", n_devices);
+  printf("    Device: %s\n", list[0]);
+
+  if (LMS_Open(&lms_dev, list[0], NULL) != 0) {
+    printf("config_limesdr LMS_Open: Failed to open device: %s\n", LMS_GetLastErrorMessage());
+    return(-1);
+  }
+
+  if (LMS_Init(lms_dev) != 0) {
+    printf("config_limesdr LMS_Init: Failed to initialize device: %s\n", LMS_GetLastErrorMessage());
+    LMS_Close(lms_dev);
+    return(-1);
+  }
+
+  // Enable RX channel 0
+  if (LMS_EnableChannel(lms_dev, LMS_CH_RX, 0, true) != 0) {
+    printf("config_limesdr LMS_EnableChannel: Failed to enable RX channel: %s\n", LMS_GetLastErrorMessage());
+    LMS_Close(lms_dev);
+    return(-1);
+  }
+
+  // Set sample rate
+  double sampling_rate = (FS_LTE/16) * correction;
+  if (LMS_SetSampleRate(lms_dev, sampling_rate, 0) != 0) {
+    printf("config_limesdr LMS_SetSampleRate: Failed to set sample rate: %s\n", LMS_GetLastErrorMessage());
+    LMS_Close(lms_dev);
+    return(-1);
+  }
+
+  float_type actual_sample_rate;
+  LMS_GetSampleRate(lms_dev, LMS_CH_RX, 0, &actual_sample_rate, NULL);
+  fs_programmed = actual_sample_rate;
+
+  // Set center frequency
+  if (LMS_SetLOFrequency(lms_dev, LMS_CH_RX, 0, fc) != 0) {
+    printf("config_limesdr LMS_SetLOFrequency: Failed to set frequency: %s\n", LMS_GetLastErrorMessage());
+    LMS_Close(lms_dev);
+    return(-1);
+  }
+
+  // Set bandwidth (analog filter)
+  unsigned int bandwidth = 1500000;
+  if (LMS_SetLPFBW(lms_dev, LMS_CH_RX, 0, bandwidth) != 0) {
+    printf("config_limesdr LMS_SetLPFBW: Failed to set bandwidth: %s\n", LMS_GetLastErrorMessage());
+    LMS_Close(lms_dev);
+    return(-1);
+  }
+
+  // Set gain (normalized 0.0-1.0)
+  int gain_set = (gain == -9999) ? 70 : gain;
+  double normalized_gain = (gain_set > 100) ? 1.0 : gain_set / 100.0;
+  if (LMS_SetNormalizedGain(lms_dev, LMS_CH_RX, 0, normalized_gain) != 0) {
+    printf("config_limesdr LMS_SetNormalizedGain: Failed to set gain: %s\n", LMS_GetLastErrorMessage());
+    LMS_Close(lms_dev);
+    return(-1);
+  }
+
+  // Calibrate
+  if (LMS_Calibrate(lms_dev, LMS_CH_RX, 0, bandwidth, 0) != 0) {
+    printf("config_limesdr LMS_Calibrate: Warning: Calibration failed: %s\n", LMS_GetLastErrorMessage());
+    // Don't fail, continue anyway
+  }
+
+  // Get actual frequency
+  float_type actual_frequency;
+  LMS_GetLOFrequency(lms_dev, LMS_CH_RX, 0, &actual_frequency);
+
+  // Get actual gain
+  unsigned int actual_gain;
+  LMS_GetGaindB(lms_dev, LMS_CH_RX, 0, &actual_gain);
+
+  // Test read samples
+  cvec capbuf(CAPLENGTH);
+  double fc_programmed;
+  rtlsdr_device *fake_rtlsdr_dev = NULL;
+  hackrf_device *fake_hackrf_dev = NULL;
+  bladerf_device *fake_bladerf_dev = NULL;
+  void *fake_plutosdr_dev = NULL;
+  dev = (void *)lms_dev;
+  capture_data(fc, 1, false, " ", false, " ", " ", fake_rtlsdr_dev, fake_hackrf_dev, fake_bladerf_dev,
+               dev, fake_plutosdr_dev, dev_type_t::LIMESDR, capbuf, fc_programmed, fs_programmed, 0);
+
+  printf("config_limesdr: set LimeSDR to %fMHz %fMsps BW %fMHz Gain %ddB (normalized %.2f).\n",
+         (float)actual_frequency/1000000.0f, (float)actual_sample_rate/1000000.0f,
+         (float)bandwidth/1000000.0f, actual_gain, normalized_gain);
+
+  return(0);
+}
+#endif
+
+#ifdef HAVE_PLUTOSDR
+int config_plutosdr(
+  const bool & sampling_carrier_twist,
+  const double & correction,
+  const int32 & device_index_cmdline,
+  const double & fc,
+  void * & dev,
+  double & fs_programmed,
+  const int16 & gain
+) {
+  struct iio_context *ctx = NULL;
+  struct iio_device *phy = NULL;
+  struct iio_device *rx_dev = NULL;
+
+  // Create IIO context
+  ctx = iio_create_default_context();
+  if (!ctx) {
+    ctx = iio_create_network_context(NULL);
+  }
+  if (!ctx) {
+    printf("config_plutosdr: Failed to create IIO context\n");
+    return(-1);
+  }
+
+  printf("config_plutosdr: PlutoSDR found!\n");
+  printf("    Backend: %s\n", iio_context_get_name(ctx));
+  printf("    Description: %s\n", iio_context_get_description(ctx));
+
+  // Get AD9361 phy device
+  phy = iio_context_find_device(ctx, "ad9361-phy");
+  if (!phy) {
+    printf("config_plutosdr: Failed to find ad9361-phy device\n");
+    iio_context_destroy(ctx);
+    return(-1);
+  }
+
+  // Get RX device
+  rx_dev = iio_context_find_device(ctx, "cf-ad9361-lpc");
+  if (!rx_dev) {
+    printf("config_plutosdr: Failed to find cf-ad9361-lpc device\n");
+    iio_context_destroy(ctx);
+    return(-1);
+  }
+
+  // Configure phy settings
+  struct iio_channel *phy_chn = iio_device_find_channel(phy, "voltage0", false);
+  if (!phy_chn) {
+    printf("config_plutosdr: Failed to find RX LO channel\n");
+    iio_context_destroy(ctx);
+    return(-1);
+  }
+
+  // Set sample rate
+  double sampling_rate = (FS_LTE/16) * correction;
+  iio_channel_attr_write_longlong(phy_chn, "sampling_frequency", (long long)sampling_rate);
+
+  long long actual_sample_rate;
+  iio_channel_attr_read_longlong(phy_chn, "sampling_frequency", &actual_sample_rate);
+  fs_programmed = actual_sample_rate;
+
+  // Set center frequency
+  iio_channel_attr_write_longlong(phy_chn, "frequency", (long long)fc);
+
+  long long actual_frequency;
+  iio_channel_attr_read_longlong(phy_chn, "frequency", &actual_frequency);
+
+  // Set bandwidth
+  unsigned int bandwidth = 1500000;
+  iio_channel_attr_write_longlong(phy_chn, "rf_bandwidth", (long long)bandwidth);
+
+  long long actual_bandwidth;
+  iio_channel_attr_read_longlong(phy_chn, "rf_bandwidth", &actual_bandwidth);
+
+  // Set gain mode and value
+  int gain_set = (gain == -9999) ? 60 : gain;
+  if (gain_set >= 0) {
+    iio_channel_attr_write(phy_chn, "gain_control_mode", "manual");
+    iio_channel_attr_write_longlong(phy_chn, "hardwaregain", (long long)gain_set);
+  } else {
+    iio_channel_attr_write(phy_chn, "gain_control_mode", "slow_attack");
+  }
+
+  long long actual_gain;
+  iio_channel_attr_read_longlong(phy_chn, "hardwaregain", &actual_gain);
+
+  // Test read samples
+  cvec capbuf(CAPLENGTH);
+  double fc_programmed;
+  rtlsdr_device *fake_rtlsdr_dev = NULL;
+  hackrf_device *fake_hackrf_dev = NULL;
+  bladerf_device *fake_bladerf_dev = NULL;
+  void *fake_limesdr_dev = NULL;
+  dev = (void *)ctx;
+  capture_data(fc, 1, false, " ", false, " ", " ", fake_rtlsdr_dev, fake_hackrf_dev, fake_bladerf_dev,
+               fake_limesdr_dev, dev, dev_type_t::PLUTOSDR, capbuf, fc_programmed, fs_programmed, 0);
+
+  printf("config_plutosdr: set PlutoSDR to %fMHz %fMsps BW %fMHz Gain %ddB.\n",
+         (float)actual_frequency/1000000.0f, (float)actual_sample_rate/1000000.0f,
+         (float)actual_bandwidth/1000000.0f, (int)actual_gain);
+
+  return(0);
 }
 #endif
 

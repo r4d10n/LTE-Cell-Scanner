@@ -9,6 +9,10 @@
 
 #define @HAVE_BLADERF@
 
+#define @HAVE_LIMESDR@
+
+#define @HAVE_PLUTOSDR@
+
 // This is filled in by cmake
 #define MAJOR_VERSION @CellSearch_MAJOR_VERSION@
 #define MINOR_VERSION @CellSearch_MINOR_VERSION@
@@ -55,7 +59,7 @@ typedef std::vector < std::vector < float > > vf2d;
 // names conflict with each other and also with ITPP declared enums.
 
 namespace dev_type_t {
-  enum dev_type_t { UNKNOWN = -4321, RTLSDR=9832, HACKRF=432134, BLADERF=94703 };
+  enum dev_type_t { UNKNOWN = -4321, RTLSDR=9832, HACKRF=432134, BLADERF=94703, LIMESDR=84032, PLUTOSDR=29847 };
 }
 
 namespace cp_type_t {

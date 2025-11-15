@@ -39,6 +39,14 @@
 #include <libbladeRF.h>
 #endif
 
+#ifdef HAVE_LIMESDR
+#include <lime/LimeSuite.h>
+#endif
+
+#ifdef HAVE_PLUTOSDR
+#include <iio.h>
+#endif
+
 using namespace itpp;
 using namespace std;
 
@@ -113,6 +121,181 @@ int close_bladerf_board(bladerf_device * & bladerf_dev) {
     return(-1);
   }
 
+  return(0);
+}
+#endif
+
+#ifdef HAVE_LIMESDR
+int16 limesdr_rx_buf[CAPLENGTH*2];  // used for capture_data()
+
+int open_limesdr_device(lms_device_t * & lms_dev, unsigned int freq_hz, unsigned int sample_rate, unsigned int bandwidth, int gain) {
+  int n_devices = LMS_GetDeviceList(NULL);
+  if (n_devices < 1) {
+    printf("open_limesdr_device: No LimeSDR devices found.\n");
+    return(-1);
+  }
+
+  lms_info_str_t list[8];
+  if (LMS_GetDeviceList(list) < 0) {
+    printf("open_limesdr_device LMS_GetDeviceList: Failed to get device list\n");
+    return(-1);
+  }
+
+  if (LMS_Open(&lms_dev, list[0], NULL) != 0) {
+    printf("open_limesdr_device LMS_Open: Failed to open device: %s\n", LMS_GetLastErrorMessage());
+    return(-1);
+  }
+
+  if (LMS_Init(lms_dev) != 0) {
+    printf("open_limesdr_device LMS_Init: Failed to initialize device: %s\n", LMS_GetLastErrorMessage());
+    return(-1);
+  }
+
+  // Enable RX channel 0
+  if (LMS_EnableChannel(lms_dev, LMS_CH_RX, 0, true) != 0) {
+    printf("open_limesdr_device LMS_EnableChannel: Failed to enable RX channel: %s\n", LMS_GetLastErrorMessage());
+    return(-1);
+  }
+
+  // Set sample rate
+  if (LMS_SetSampleRate(lms_dev, sample_rate, 0) != 0) {
+    printf("open_limesdr_device LMS_SetSampleRate: Failed to set sample rate: %s\n", LMS_GetLastErrorMessage());
+    return(-1);
+  }
+
+  // Set center frequency
+  if (LMS_SetLOFrequency(lms_dev, LMS_CH_RX, 0, freq_hz) != 0) {
+    printf("open_limesdr_device LMS_SetLOFrequency: Failed to set frequency: %s\n", LMS_GetLastErrorMessage());
+    return(-1);
+  }
+
+  // Set bandwidth (analog filter)
+  if (LMS_SetLPFBW(lms_dev, LMS_CH_RX, 0, bandwidth) != 0) {
+    printf("open_limesdr_device LMS_SetLPFBW: Failed to set bandwidth: %s\n", LMS_GetLastErrorMessage());
+    return(-1);
+  }
+
+  // Set gain (normalized 0.0-1.0)
+  if (gain >= 0) {
+    double normalized_gain = (gain > 100) ? 1.0 : gain / 100.0;
+    if (LMS_SetNormalizedGain(lms_dev, LMS_CH_RX, 0, normalized_gain) != 0) {
+      printf("open_limesdr_device LMS_SetNormalizedGain: Failed to set gain: %s\n", LMS_GetLastErrorMessage());
+      return(-1);
+    }
+  }
+
+  // Calibrate
+  if (LMS_Calibrate(lms_dev, LMS_CH_RX, 0, bandwidth, 0) != 0) {
+    printf("open_limesdr_device LMS_Calibrate: Failed to calibrate: %s\n", LMS_GetLastErrorMessage());
+    return(-1);
+  }
+
+  return(0);
+}
+
+int close_limesdr_device(lms_device_t * & lms_dev) {
+  if (lms_dev != NULL) {
+    LMS_EnableChannel(lms_dev, LMS_CH_RX, 0, false);
+    LMS_Close(lms_dev);
+    lms_dev = NULL;
+  }
+  return(0);
+}
+#endif
+
+#ifdef HAVE_PLUTOSDR
+int16 plutosdr_rx_buf[CAPLENGTH*2];  // used for capture_data()
+
+int open_plutosdr_device(struct iio_context * & ctx, struct iio_device * & phy, struct iio_device * & dev,
+                         struct iio_channel * & rx0_i, struct iio_channel * & rx0_q,
+                         struct iio_buffer * & rxbuf, unsigned int freq_hz, unsigned int sample_rate,
+                         unsigned int bandwidth, int gain) {
+  // Create IIO context
+  ctx = iio_create_default_context();
+  if (!ctx) {
+    ctx = iio_create_network_context(NULL);
+  }
+  if (!ctx) {
+    printf("open_plutosdr_device: Failed to create IIO context\n");
+    return(-1);
+  }
+
+  // Get AD9361 phy device
+  phy = iio_context_find_device(ctx, "ad9361-phy");
+  if (!phy) {
+    printf("open_plutosdr_device: Failed to find ad9361-phy device\n");
+    return(-1);
+  }
+
+  // Get RX device
+  dev = iio_context_find_device(ctx, "cf-ad9361-lpc");
+  if (!dev) {
+    printf("open_plutosdr_device: Failed to find cf-ad9361-lpc device\n");
+    return(-1);
+  }
+
+  // Configure phy settings
+  struct iio_channel *phy_chn = iio_device_find_channel(phy, "voltage0", false);
+  if (!phy_chn) {
+    printf("open_plutosdr_device: Failed to find RX LO channel\n");
+    return(-1);
+  }
+
+  // Set frequency
+  iio_channel_attr_write_longlong(phy_chn, "frequency", (long long)freq_hz);
+
+  // Set sample rate
+  iio_channel_attr_write_longlong(phy_chn, "sampling_frequency", (long long)sample_rate);
+
+  // Set bandwidth
+  iio_channel_attr_write_longlong(phy_chn, "rf_bandwidth", (long long)bandwidth);
+
+  // Set gain mode and value
+  if (gain >= 0) {
+    iio_channel_attr_write(phy_chn, "gain_control_mode", "manual");
+    iio_channel_attr_write_longlong(phy_chn, "hardwaregain", (long long)gain);
+  } else {
+    iio_channel_attr_write(phy_chn, "gain_control_mode", "slow_attack");
+  }
+
+  // Enable RX channels
+  rx0_i = iio_device_find_channel(dev, "voltage0", false);
+  rx0_q = iio_device_find_channel(dev, "voltage1", false);
+
+  if (!rx0_i || !rx0_q) {
+    printf("open_plutosdr_device: Failed to find RX I/Q channels\n");
+    return(-1);
+  }
+
+  iio_channel_enable(rx0_i);
+  iio_channel_enable(rx0_q);
+
+  // Create buffer
+  rxbuf = iio_device_create_buffer(dev, CAPLENGTH, false);
+  if (!rxbuf) {
+    printf("open_plutosdr_device: Failed to create RX buffer\n");
+    return(-1);
+  }
+
+  return(0);
+}
+
+int close_plutosdr_device(struct iio_context * & ctx, struct iio_buffer * & rxbuf,
+                          struct iio_channel * & rx0_i, struct iio_channel * & rx0_q) {
+  if (rxbuf) {
+    iio_buffer_destroy(rxbuf);
+    rxbuf = NULL;
+  }
+  if (rx0_i) {
+    iio_channel_disable(rx0_i);
+  }
+  if (rx0_q) {
+    iio_channel_disable(rx0_q);
+  }
+  if (ctx) {
+    iio_context_destroy(ctx);
+    ctx = NULL;
+  }
   return(0);
 }
 #endif
@@ -349,6 +532,8 @@ int capture_data(
   rtlsdr_device * & rtlsdr_dev,
   hackrf_device * & hackrf_dev,
   bladerf_device * & bladerf_dev,
+  void * & limesdr_dev,
+  void * & plutosdr_dev,
   const dev_type_t::dev_type_t & dev_use,
   // Output
   cvec & capbuf,
@@ -669,6 +854,120 @@ int capture_data(
       capbuf.set_size(CAPLENGTH, false);
       for (uint32 t=0;t<CAPLENGTH;t++) {
         capbuf(t)=complex<double>((((double)bladerf_rx_buf[(t<<1)])-0.0)/2048.0,(((double)bladerf_rx_buf[(t<<1)+1])-0.0)/2048.0);
+      }
+      #endif
+    } else if (dev_use == dev_type_t::LIMESDR) {
+      #ifdef HAVE_LIMESDR
+      lms_device_t * lms_dev = (lms_device_t *)limesdr_dev;
+      fc_programmed = fc_requested;
+
+      // Setup streaming
+      lms_stream_t rx_stream;
+      rx_stream.channel = 0;
+      rx_stream.fifoSize = CAPLENGTH * 4;
+      rx_stream.throughputVsLatency = 0.5;
+      rx_stream.isTx = false;
+      rx_stream.dataFmt = lms_stream_t::LMS_FMT_I16;
+
+      if (LMS_SetupStream(lms_dev, &rx_stream) != 0) {
+        printf("capture_data: LMS_SetupStream: Failed to setup stream: %s\n", LMS_GetLastErrorMessage());
+        ABORT(-1);
+      }
+
+      // Start streaming
+      if (LMS_StartStream(&rx_stream) != 0) {
+        printf("capture_data: LMS_StartStream: Failed to start stream: %s\n", LMS_GetLastErrorMessage());
+        ABORT(-1);
+      }
+
+      // Receive samples
+      lms_stream_meta_t rx_metadata;
+      rx_metadata.flushPartialPacket = false;
+      rx_metadata.waitForTimestamp = false;
+
+      int samples_received = LMS_RecvStream(&rx_stream, limesdr_rx_buf, CAPLENGTH, &rx_metadata, 3000);
+      if (samples_received != CAPLENGTH) {
+        printf("capture_data: LMS_RecvStream: Failed to receive samples (got %d, expected %d): %s\n",
+               samples_received, CAPLENGTH, LMS_GetLastErrorMessage());
+      }
+
+      // Stop streaming
+      LMS_StopStream(&rx_stream);
+      LMS_DestroyStream(lms_dev, &rx_stream);
+
+      // Convert to complex (LimeSuite uses Q11 format: -2048 to 2047)
+      capbuf.set_size(CAPLENGTH, false);
+      for (uint32 t=0; t<CAPLENGTH; t++) {
+        capbuf(t)=complex<double>((((double)limesdr_rx_buf[(t<<1)])-0.0)/2048.0,
+                                   (((double)limesdr_rx_buf[(t<<1)+1])-0.0)/2048.0);
+      }
+      #endif
+    } else if (dev_use == dev_type_t::PLUTOSDR) {
+      #ifdef HAVE_PLUTOSDR
+      // PlutoSDR context and buffers are managed externally
+      // We just need to receive samples
+      fc_programmed = fc_requested;
+
+      struct iio_context * ctx = (struct iio_context *)plutosdr_dev;
+      if (!ctx) {
+        printf("capture_data: PlutoSDR context is NULL\n");
+        ABORT(-1);
+      }
+
+      struct iio_device * dev = iio_context_find_device(ctx, "cf-ad9361-lpc");
+      if (!dev) {
+        printf("capture_data: Failed to find cf-ad9361-lpc device\n");
+        ABORT(-1);
+      }
+
+      struct iio_channel * rx0_i = iio_device_find_channel(dev, "voltage0", false);
+      struct iio_channel * rx0_q = iio_device_find_channel(dev, "voltage1", false);
+
+      if (!rx0_i || !rx0_q) {
+        printf("capture_data: Failed to find RX I/Q channels\n");
+        ABORT(-1);
+      }
+
+      // Enable channels if not already enabled
+      iio_channel_enable(rx0_i);
+      iio_channel_enable(rx0_q);
+
+      // Create buffer
+      struct iio_buffer * rxbuf = iio_device_create_buffer(dev, CAPLENGTH, false);
+      if (!rxbuf) {
+        printf("capture_data: Failed to create RX buffer\n");
+        ABORT(-1);
+      }
+
+      // Refill buffer
+      ssize_t nbytes_rx = iio_buffer_refill(rxbuf);
+      if (nbytes_rx < 0) {
+        printf("capture_data: iio_buffer_refill: Failed to refill buffer: %s\n", strerror(-nbytes_rx));
+        iio_buffer_destroy(rxbuf);
+        ABORT(-1);
+      }
+
+      // Read samples from buffer
+      uint8_t *p_dat = (uint8_t *)iio_buffer_first(rxbuf, rx0_i);
+      uint8_t *p_end = (uint8_t *)iio_buffer_end(rxbuf);
+      ptrdiff_t p_inc = iio_buffer_step(rxbuf);
+
+      uint32 sample_idx = 0;
+      for (uint8_t *p = p_dat; p < p_end && sample_idx < CAPLENGTH; p += p_inc) {
+        int16_t i_sample = ((int16_t*)p)[0];
+        int16_t q_sample = ((int16_t*)p)[1];
+        limesdr_rx_buf[(sample_idx<<1)] = i_sample;
+        limesdr_rx_buf[(sample_idx<<1)+1] = q_sample;
+        sample_idx++;
+      }
+
+      iio_buffer_destroy(rxbuf);
+
+      // Convert to complex (PlutoSDR uses 12-bit samples in 16-bit container)
+      capbuf.set_size(CAPLENGTH, false);
+      for (uint32 t=0; t<CAPLENGTH; t++) {
+        capbuf(t)=complex<double>((((double)limesdr_rx_buf[(t<<1)])-0.0)/2048.0,
+                                   (((double)limesdr_rx_buf[(t<<1)+1])-0.0)/2048.0);
       }
       #endif
     }

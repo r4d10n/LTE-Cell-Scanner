@@ -19,6 +19,14 @@ IF ( BLADERF_FOUND )
   LIST(APPEND common_link_libs ${BLADERF_LIBRARIES})
 ENDIF ( BLADERF_FOUND )
 
+IF ( LIMESDR_FOUND )
+  LIST(APPEND common_link_libs ${LIMESDR_LIBRARIES})
+ENDIF ( LIMESDR_FOUND )
+
+IF ( IIO_FOUND )
+  LIST(APPEND common_link_libs ${IIO_LIBRARIES})
+ENDIF ( IIO_FOUND )
+
 # Create the cell search executable
 ADD_EXECUTABLE (CellSearch CellSearch.cpp)
 TARGET_LINK_LIBRARIES (CellSearch general LTE_MISC)

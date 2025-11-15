@@ -89,6 +89,8 @@ int capture_data(
   rtlsdr_device * & dev,
   hackrf_device * & hackrf_dev,
   bladerf_device * & bladerf_dev,
+  void * & limesdr_dev,
+  void * & plutosdr_dev,
   const dev_type_t::dev_type_t & dev_use,
   // Output
   itpp::cvec & capbuf,
