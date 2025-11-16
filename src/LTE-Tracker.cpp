@@ -817,7 +817,9 @@ int config_hackrf(
   double fc_programmed;
   rtlsdr_device *fake_rtlsdr_dev = NULL;
   bladerf_device *fake_bladerf_dev = NULL;
-  capture_data(fc, 1, false, " ", false, " ", " ",fake_rtlsdr_dev,dev,fake_bladerf_dev,dev_type_t::HACKRF, capbuf, fc_programmed, fs_programmed,0);
+  void *fake_limesdr_dev = NULL;
+  void *fake_plutosdr_dev = NULL;
+  capture_data(fc, 1, false, " ", false, " ", " ",fake_rtlsdr_dev,dev,fake_bladerf_dev,fake_limesdr_dev,fake_plutosdr_dev,dev_type_t::HACKRF, capbuf, fc_programmed, fs_programmed,0);
 
   return(result);
 }
@@ -1246,6 +1248,8 @@ double kalibrate(
   rtlsdr_device * & rtlsdr_dev,
   hackrf_device * & hackrf_dev,
   bladerf_device * & bladerf_dev,
+  void * & limesdr_dev,
+  void * & plutosdr_dev,
   const dev_type_t::dev_type_t & dev_use,
   double & fc_programmed,
   const bool & sampling_carrier_twist,
@@ -1431,7 +1435,7 @@ double kalibrate(
 //    } else {
 //      capture_data(fc_requested,1.0,false,"no",false,"no",".",rtlsdr_dev,capbuf,fc_programmed);
 //    }
-    int run_out_of_data = capture_data(fc_requested,correction,false,record_bin_filename,use_recorded_data,load_bin_filename,".",rtlsdr_dev,hackrf_dev, bladerf_dev, dev_use,capbuf,fc_programmed,fs_programmed,false);
+    int run_out_of_data = capture_data(fc_requested,correction,false,record_bin_filename,use_recorded_data,load_bin_filename,".",rtlsdr_dev,hackrf_dev, bladerf_dev, limesdr_dev, plutosdr_dev, dev_use,capbuf,fc_programmed,fs_programmed,false);
     if (run_out_of_data){
       cerr << "Run out of data.\n";
       ABORT(-1);
@@ -1701,6 +1705,8 @@ int main(
   rtlsdr_device * rtlsdr_dev=NULL;
   hackrf_device * hackrf_dev = NULL;
   bladerf_device * bladerf_dev = NULL;
+  void * limesdr_dev = NULL;
+  void * plutosdr_dev = NULL;
 
   double fs_programmed;
   if ( (!use_recorded_data) && (strlen(load_bin_filename)==0) ) {
@@ -1745,7 +1751,7 @@ int main(
   double initial_k_factor = 1.0;
 //  cout << fc_requested << " " << fs_programmed << " " << ppm << " " << correction << " " << correction_new << " " << use_recorded_data << " " << filename << " " << rtl_sdr_format << " "  << noise_power << " "  << drop_secs << " " <<  repeat << "\n";
 //  cout << rtlsdr_dev << " " << hackrf_dev << " " << bladerf_dev << " " <<  dev_use << " " <<  fc_programmed << " " <<  initial_sampling_carrier_twist << " " <<  initial_k_factor << " " <<  record_bin_filename << " " <<  load_bin_filename << " " <<  opencl_platform << " " <<  opencl_device << " " <<  filter_workitem << " " <<  xcorr_workitem << " " <<  num_reserve << "\n";
-  double initial_freq_offset=kalibrate(fc_requested,fs_programmed,ppm,correction,correction_new,use_recorded_data,filename,rtl_sdr_format,noise_power,drop_secs,repeat,rtlsdr_dev,hackrf_dev,bladerf_dev,dev_use,fc_programmed,initial_sampling_carrier_twist,initial_k_factor,record_bin_filename,load_bin_filename,opencl_platform,opencl_device,filter_workitem,xcorr_workitem,num_reserve);
+  double initial_freq_offset=kalibrate(fc_requested,fs_programmed,ppm,correction,correction_new,use_recorded_data,filename,rtl_sdr_format,noise_power,drop_secs,repeat,rtlsdr_dev,hackrf_dev,bladerf_dev,limesdr_dev,plutosdr_dev,dev_use,fc_programmed,initial_sampling_carrier_twist,initial_k_factor,record_bin_filename,load_bin_filename,opencl_platform,opencl_device,filter_workitem,xcorr_workitem,num_reserve);
 //  // ---------------- stop and close hackrf
 //  Real_Timer tt;
 //  tt.tic();
@@ -1825,7 +1831,7 @@ int main(
     cvec file_data;
 //    read_datafile(filename,rtl_sdr_format,drop_secs,file_data);
 //    //cout << db10(sigpower(file_data)) << endl;
-    capture_data(fc_requested,correction,false,record_bin_filename,use_recorded_data,load_bin_filename,".",rtlsdr_dev,hackrf_dev, bladerf_dev, dev_use,file_data,fc_programmed,fs_programmed,true);
+    capture_data(fc_requested,correction,false,record_bin_filename,use_recorded_data,load_bin_filename,".",rtlsdr_dev,hackrf_dev, bladerf_dev, limesdr_dev, plutosdr_dev, dev_use,file_data,fc_programmed,fs_programmed,true);
 
     uint32 offset=0;
     while (true) {
@@ -1872,7 +1878,7 @@ int main(
       #ifdef HAVE_HACKRF
       cvec capbuf;
       while(1) {
-        capture_data(fc_requested,correction,false,record_bin_filename,use_recorded_data,load_bin_filename,".",rtlsdr_dev,hackrf_dev, bladerf_dev,dev_use,capbuf,fc_programmed,fs_programmed,false);
+        capture_data(fc_requested,correction,false,record_bin_filename,use_recorded_data,load_bin_filename,".",rtlsdr_dev,hackrf_dev, bladerf_dev, limesdr_dev, plutosdr_dev, dev_use,capbuf,fc_programmed,fs_programmed,false);
 //        cout << "cap\n";
         boost::mutex::scoped_lock lock(sampbuf_sync.mutex);
         for (uint32 t=0;t<(uint32)length(capbuf);t++) {
@@ -1928,7 +1934,7 @@ int main(
       #ifdef HAVE_BLADERF
       cvec capbuf;
       while(1) {
-        capture_data(fc_requested,correction,false,record_bin_filename,use_recorded_data,load_bin_filename,".",rtlsdr_dev,hackrf_dev, bladerf_dev, dev_use,capbuf,fc_programmed,fs_programmed,false);
+        capture_data(fc_requested,correction,false,record_bin_filename,use_recorded_data,load_bin_filename,".",rtlsdr_dev,hackrf_dev, bladerf_dev, limesdr_dev, plutosdr_dev, dev_use,capbuf,fc_programmed,fs_programmed,false);
 //        cout << "cap\n";
         boost::mutex::scoped_lock lock(sampbuf_sync.mutex);
         for (uint32 t=0;t<(uint32)length(capbuf);t++) {
